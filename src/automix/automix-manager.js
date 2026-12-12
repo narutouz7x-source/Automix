@@ -14,6 +14,8 @@ class AutomixManager {
     this.child = null;
     this.enabled = true;
     this.busy = false;
+    this.playing = false;
+    this.generation = 0;
     this.onStatus = options.onStatus || (() => {});
     this.onIdle = options.onIdle || (() => {});
   }
@@ -29,12 +31,12 @@ class AutomixManager {
   async enqueue(track) {
     const prepared = await this.prepare(track);
     this.queue.push(prepared);
-    if (!this.current && !this.busy) this.playNext();
+    if (!this.current && !this.playing && !this.busy) void this.playNext();
     return prepared;
   }
 
   async playNext() {
-    if (this.busy) return;
+    if (this.busy || this.playing) return;
     this.busy = true;
     try {
       if (!this.current) {
@@ -46,24 +48,37 @@ class AutomixManager {
         this.onIdle();
         return;
       }
+
+      const active = this.current;
       const next = this.enabled ? this.queue[0] : null;
       if (next) {
-        const plan = planTransition(this.current, next, this.settings);
-        this.startPair(this.current, next, plan);
+        const plan = planTransition(active, next, this.settings);
+        const fade = Math.min(
+          plan.crossfadeSeconds,
+          Math.max(1, active.duration - this.currentOffset - 0.25),
+          Math.max(1, next.duration - 0.25)
+        );
+        plan.crossfadeSeconds = fade;
+        this.startPair(active, next, plan);
         this.current = this.queue.shift();
-        this.currentOffset = plan.crossfadeSeconds;
-        this.onStatus({ type: "mix", current: this.current, next: this.queue[0] || null, plan });
+        // atempo speeds/slows the incoming track; convert consumed output time
+        // back to the incoming track's source timeline for the next transition.
+        this.currentOffset = fade * (plan.tempoMatched ? plan.tempoRatio : 1);
+        this.onStatus({ type: "mix", current: active, next, plan });
       } else {
-        this.startSingle(this.current, this.currentOffset);
+        this.current = null;
+        const offset = this.currentOffset;
         this.currentOffset = 0;
-        this.onStatus({ type: "track", current: this.current });
+        this.startSingle(active, offset);
+        this.onStatus({ type: "track", current: active });
       }
-      this.busy = false;
     } catch (error) {
-      this.busy = false;
-      this.onStatus({ type: "error", error });
       this.current = null;
-      setImmediate(() => this.playNext());
+      this.currentOffset = 0;
+      this.onStatus({ type: "error", error });
+      setImmediate(() => void this.playNext());
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -78,37 +93,50 @@ class AutomixManager {
     const args = ["-hide_banner", "-loglevel", "error"];
     if (this.currentOffset > 0) args.push("-ss", String(this.currentOffset));
     args.push("-i", current.source, "-i", next.source);
+
     const ratio = plan.tempoMatched ? plan.tempoRatio : 1;
-    const tempoFilter = ratio === 1 ? "anull" : `atempo=${Math.max(0.5, Math.min(2, ratio))}`;
-    const fade = Math.min(plan.crossfadeSeconds, Math.max(2, current.duration - this.currentOffset - 1), Math.max(2, next.duration - 1));
-    const filter = `[0:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,${tempoFilter}[a];[1:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo[b];[a][b]acrossfade=d=${fade}:c1=tri:c2=tri[out]`;
+    const incomingTempo = ratio === 1 ? "anull" : `atempo=${Math.max(0.5, Math.min(2, ratio))}`;
+    const filter = [
+      "[0:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo[a]",
+      `[1:a]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,${incomingTempo}[b]`,
+      `[a][b]acrossfade=d=${plan.crossfadeSeconds}:c1=tri:c2=tri[out]`
+    ].join(";");
     args.push("-filter_complex", filter, "-map", "[out]", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1");
     this.launch(args);
   }
 
   launch(args) {
     this.stopProcess();
+    const generation = ++this.generation;
     const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
     this.child = child;
+    this.playing = true;
     child.stderr.on("data", data => this.onStatus({ type: "debug", message: data.toString().slice(-1000) }));
     child.once("error", error => this.onStatus({ type: "error", error }));
     const resource = createAudioResource(child.stdout, { inputType: StreamType.Raw });
     this.player.play(resource);
-    child.once("close", () => {
+    child.once("close", code => {
       if (this.child === child) this.child = null;
-      if (this.current) setImmediate(() => this.playNext());
+      if (generation !== this.generation) return;
+      this.playing = false;
+      if (code !== 0 && code !== null) this.onStatus({ type: "error", error: new Error(`FFmpeg exited with code ${code}`) });
+      setImmediate(() => void this.playNext());
     });
   }
 
   stopProcess() {
+    this.generation++;
     if (this.child && !this.child.killed) this.child.kill("SIGKILL");
     this.child = null;
+    this.playing = false;
   }
 
   skip() {
     this.stopProcess();
+    this.current = null;
+    this.currentOffset = 0;
     this.player.stop(true);
-    setImmediate(() => this.playNext());
+    setImmediate(() => void this.playNext());
   }
 
   pause() { return this.player.pause(); }
