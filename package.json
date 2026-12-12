@@ -1,0 +1,18 @@
+{
+  "name": "automix-discord",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Discord music bot with an automatic FFmpeg-based DJ transition engine",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "register": "node src/deploy-commands.js",
+    "check": "node --check src/index.js && node --check src/automix/automix-manager.js && node --check src/automix/mix-planner.js"
+  },
+  "engines": { "node": ">=20.11.0" },
+  "dependencies": {
+    "@discordjs/voice": "^0.18.0",
+    "discord.js": "^14.22.1",
+    "dotenv": "^16.4.7"
+  }
+}
