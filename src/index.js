@@ -44,17 +44,34 @@ if (lavalink) {
 
 client.once(Events.ClientReady, ready => {
   console.log(`Automix online as ${ready.user.tag}`);
-  if (lavalink) lavalink.init({ ...ready.user });
+  if (lavalink) {
+    void lavalink.init({ ...ready.user }).then(() => {
+      if (lavalink.useable) {
+        lavalinkReady = true;
+        resolveLavalinkReady();
+      }
+    }).catch(error => console.error("Lavalink initialization failed:", error.message));
+  }
 });
+
+async function waitForLavalinkReady() {
+  if (lavalinkReady) return;
+  let timeout;
+  try {
+    await Promise.race([
+      lavalinkReadyPromise,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Lavalink node did not connect within 20 seconds. Check host, port, password, TLS, and server status.")), 20_000);
+      })
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
 
 async function createSession(interaction, voiceChannel) {
   if (config.playbackBackend === "lavalink") {
-    if (!lavalinkReady) {
-      await Promise.race([
-        lavalinkReadyPromise,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Lavalink node did not connect within 20 seconds. Check host, port, password, TLS, and server status.")), 20_000))
-      ]);
-    }
+    await waitForLavalinkReady();
     const manager = new LavalinkAutomixManager({
       lavalink,
       guildId: interaction.guildId,
