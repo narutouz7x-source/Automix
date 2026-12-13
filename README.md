@@ -1,50 +1,47 @@
 # Automix Discord
 
-A standalone Node.js Discord music bot with an automatic, FFmpeg-powered transition pipeline. It is designed as an independent experimental bot and does not modify or depend on another bot.
+A standalone Node.js Discord music bot with **Lavalink v4 playback** and an optional local FFmpeg Automix backend.
 
 ## Requirements
 - Node.js 20.11+
-- FFmpeg and ffprobe installed and available on PATH
 - A Discord application/bot with the **bot** and **applications.commands** scopes
 - Voice permissions: Connect, Speak, Use Voice Activity
+- A reachable Lavalink v4 server for the default backend
+- FFmpeg and ffprobe only when using the optional FFmpeg backend
 
-## Setup
-1. Install FFmpeg and verify `ffmpeg -version` and `ffprobe -version`.
-2. Copy `.env.example` to `.env`.
-3. Set `DISCORD_TOKEN`, `CLIENT_ID`, and optionally `GUILD_ID`.
-4. Run `npm install`.
-5. Put audio files you own or are licensed to play in `MUSIC_LIBRARY`.
-6. To enable SoundCloud search and track links, register a SoundCloud API app and set `SOUNDCLOUD_CLIENT_ID` and `SOUNDCLOUD_CLIENT_SECRET` in `.env`. Never commit credentials.
-7. Run `npm run register`, then `npm start`.
+## Hosting setup (Lavalink v4)
+1. Copy `.env.example` to `.env` or enter the variables in your hosting provider's environment settings.
+2. Set `DISCORD_TOKEN` and `CLIENT_ID`.
+3. Set `PLAYBACK_BACKEND=lavalink`.
+4. Set `LAVALINK_HOST`, `LAVALINK_PORT`, `LAVALINK_PASSWORD`, and `LAVALINK_SECURE` to match your existing Lavalink v4 server.
+5. Run `npm install`, then `npm run register`, then `npm start`.
+
+Do not commit your real bot token or Lavalink password. The Lavalink server must be reachable from the bot hosting environment; localhost only works if both processes share the same machine/network namespace.
 
 ## Commands
-- `/play query` — local filename, authorized direct HTTPS audio URL, SoundCloud track URL, or SoundCloud search (when configured).
+- `/play query` — searches using the configured Lavalink source, accepts HTTPS URLs, and accepts explicit source prefixes such as `scsearch:` when the corresponding source/plugin is enabled on your node.
 - `/queue`, `/skip`, `/pause`, `/resume`, `/stop`
-- `/automix enabled` — enable/disable automatic transitions.
-- `/automix crossfade_seconds` — set overlap length.
+- `/automix enabled` — enable or disable automatic next-track playback.
+- `/automix crossfade_seconds` — FFmpeg backend only.
 
-## Source architecture
-`src/automix/source-manager.js` normalizes provider input into track objects. Current adapters:
-- Local music library.
-- Direct HTTPS audio URLs.
-- SoundCloud public tracks and search through the official SoundCloud API. Tracks must be marked playable; blocked, preview-only, private, or restricted tracks are rejected. The bot includes creator and SoundCloud permalink attribution in its response.
+## Lavalink source and plugin support
+The bot delegates track resolution and playback to Lavalink. Search providers and plugin-specific source prefixes depend on what is installed and enabled on your Lavalink node. The bot does not install plugins or assume that a provider is available. For example, a source prefix is usable only when your server exposes that source.
 
-The source resolver is separate from the PCM/FFmpeg mixing engine, so additional providers can be added without rewriting the mixer.
+The bot forwards Discord gateway voice-state packets to the Lavalink client, creates one Lavalink player per guild, and uses Lavalink's v4 REST/WebSocket session handling through `lavalink-client`. Node connection errors are logged to the hosting console.
 
-### Provider limitations
-- Spotify links can identify tracks, but Spotify does not provide unrestricted audio streams for a Discord bot to rebroadcast. Spotify is not treated as an audio source.
-- YouTube's API provides video metadata, not a raw audio stream for this pipeline. This bot does not scrape YouTube or extract/download its audiovisual content.
-- Other providers require an official API that permits the intended playback model.
+## Automix behavior and limitation
+In Lavalink mode, Automix provides queue management and automatic sequential track progression. Standard Lavalink v4 playback does **not** expose a generic PCM output stream for the bot to blend two tracks with its own FFmpeg crossfade pipeline. Therefore true overlapping crossfades and the existing BPM/tempo-matched PCM mix are not claimed in Lavalink mode. The existing FFmpeg backend remains available by setting `PLAYBACK_BACKEND=ffmpeg`; that backend retains the original local/direct/SoundCloud resolver and PCM transition engine.
 
-Ensure you have permission to play each source and comply with provider terms, attribution requirements, copyright law, and Discord rules.
+## FFmpeg backend
+1. Install FFmpeg and ffprobe and verify both are available on PATH.
+2. Set `PLAYBACK_BACKEND=ffmpeg`.
+3. Configure `MUSIC_LIBRARY` and optional SoundCloud API credentials.
+4. Add audio you own or are licensed to play to the music library.
 
-## Transition pipeline
-The queue manager prepares the next track before the current one finishes. FFmpeg decodes two permitted audio sources, applies bounded tempo adjustment when analysis confidence is sufficient, and renders an equal-power crossfade into one 48 kHz stereo PCM stream for Discord. The next track resumes after the portion consumed by the previous crossfade, avoiding replaying the overlap.
+## Provider and rights notes
+Use only sources and plugins whose terms permit the intended playback. Spotify links do not provide unrestricted audio streams for rebroadcast. This bot does not scrape or extract audio from websites. Respect provider terms, attribution requirements, copyright law, and Discord rules.
 
-The analyzer estimates tempo from decoded audio using onset-envelope autocorrelation and reports confidence. Weak analysis falls back to a plain crossfade. This initial implementation does not claim studio-grade key recognition, stem separation, or guaranteed beat-grid/downbeat accuracy.
-
-## Notes
-- This is an experimental foundation; real-world listening tests are still required.
-- Crossfade duration is clamped to 2–12 seconds.
-- Tempo correction is limited by `AUTOMIX_MAX_TEMPO_SHIFT`.
-- Keep the bot in a voice channel while the queue is active.
+## Checks
+- `npm run check` performs JavaScript syntax checks.
+- `npm test` runs the automated test suite.
+- A live voice playback test still requires valid Discord credentials and a reachable Lavalink node.
