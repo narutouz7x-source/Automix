@@ -27,19 +27,18 @@ if (lavalink) {
   });
   lavalink.on("trackEnd", (player, track, payload) => {
     const session = sessionFor(player.guildId);
-    if (session) void session.manager.handleTrackEnd(payload?.reason || "finished");
+    if (session) void session.manager.handleTrackEnd(payload?.reason || "finished", track);
   });
   const handleTrackFailure = (player, track, payload) => {
     console.error("Lavalink track exception:", payload?.exception?.message || payload?.message || "Unknown error");
     const session = sessionFor(player.guildId);
-    if (session) void session.manager.handleTrackEnd("exception");
+    if (session) void session.manager.handleTrackEnd("exception", track);
   };
   lavalink.on("trackError", handleTrackFailure);
-  lavalink.on("trackException", handleTrackFailure);
   lavalink.on("trackStuck", (player, track, payload) => {
     console.warn("Lavalink track stuck:", payload);
     const session = sessionFor(player.guildId);
-    if (session) void session.manager.handleTrackEnd("stuck");
+    if (session) void session.manager.handleTrackEnd("stuck", track);
   });
 }
 
