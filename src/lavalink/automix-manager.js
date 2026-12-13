@@ -18,13 +18,14 @@ class LavalinkAutomixManager {
 
   async connect() {
     if (this.player) return this.player;
-    this.player = this.lavalink.createPlayer({
+    this.player = this.lavalink.getPlayer(this.guildId) || this.lavalink.createPlayer({
       guildId: this.guildId,
       voiceChannelId: this.voiceChannelId,
       textChannelId: this.textChannelId,
-      selfDeaf: true
+      selfDeaf: true,
+      selfMute: false
     });
-    await this.player.connect();
+    if (!this.player.connected) await this.player.connect();
     return this.player;
   }
 
@@ -47,7 +48,8 @@ class LavalinkAutomixManager {
       }
       await this.connect();
       this.current = next;
-      await this.player.play(next.lavalinkTrack);
+      await this.player.queue.add(next.lavalinkTrack);
+      await this.player.play();
       this.onStatus({ type: "track", current: next });
     } catch (error) {
       this.current = null;
@@ -77,9 +79,7 @@ class LavalinkAutomixManager {
     this.manualHold = false;
     if (!this.player || !this.current) return this.playNext(true);
     this.skipPending = true;
-    await this.player.stop();
-    // Lavalink emits TrackEndEvent for a stopped track. The event handler
-    // advances the queue; this fallback covers clients/nodes that omit it.
+    await this.player.stopPlaying(false);
     setTimeout(() => {
       if (!this.current && !this.busy && !this.destroyed) {
         this.skipPending = false;
@@ -112,10 +112,6 @@ class LavalinkAutomixManager {
       await this.lavalink.destroyPlayer(this.guildId);
       this.player = null;
     }
-  }
-
-  get upcoming() {
-    return this.queue;
   }
 }
 
