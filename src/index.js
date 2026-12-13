@@ -3,13 +3,102 @@ const { joinVoiceChannel, createAudioPlayer, NoSubscriberBehavior, VoiceConnecti
 const config = require("./config");
 const { AutomixManager } = require("./automix/automix-manager");
 const { resolveTrackQuery } = require("./automix/source-manager");
+const { createLavalinkManager } = require("./lavalink/client");
+const { resolveLavalinkTrack } = require("./lavalink/source-resolver");
+const { LavalinkAutomixManager } = require("./lavalink/automix-manager");
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 const sessions = new Map();
+const lavalink = config.playbackBackend === "lavalink"
+  ? createLavalinkManager(client, config)
+  : null;
 
-function sessionFor(guildId) { return sessions.get(guildId); }
+function sessionFor(guildId) {
+  return sessions.get(guildId);
+}
 
-client.once(Events.ClientReady, ready => console.log(`Automix online as ${ready.user.tag}`));
+if (lavalink) {
+  lavalink.on("trackEnd", (player, track, payload) => {
+    const session = sessionFor(player.guildId);
+    if (session) void session.manager.handleTrackEnd(payload?.reason || "finished");
+  });
+  lavalink.on("trackException", (player, track, payload) => {
+    console.error("Lavalink track exception:", payload?.exception?.message || payload?.message || "Unknown error");
+    const session = sessionFor(player.guildId);
+    if (session) void session.manager.handleTrackEnd("exception");
+  });
+  lavalink.on("trackStuck", (player, track, payload) => {
+    console.warn("Lavalink track stuck:", payload);
+    const session = sessionFor(player.guildId);
+    if (session) void session.manager.handleTrackEnd("stuck");
+  });
+}
+
+client.once(Events.ClientReady, ready => {
+  console.log(`Automix online as ${ready.user.tag}`);
+  if (lavalink) lavalink.init({ ...ready.user });
+});
+
+async function createSession(interaction, voiceChannel) {
+  if (config.playbackBackend === "lavalink") {
+    const manager = new LavalinkAutomixManager({
+      lavalink,
+      guildId: interaction.guildId,
+      voiceChannelId: voiceChannel.id,
+      textChannelId: interaction.channelId,
+      onStatus: status => {
+        if (status.type === "error") console.error("Lavalink playback:", status.error);
+        if (status.type === "track") console.log(`Now playing: ${status.current.title}`);
+      },
+      onIdle: () => console.log(`Queue finished in guild ${interaction.guildId}`)
+    });
+    await manager.connect();
+    const session = { manager, backend: "lavalink", voiceChannelId: voiceChannel.id };
+    sessions.set(interaction.guildId, session);
+    return session;
+  }
+
+  const connection = joinVoiceChannel({
+    channelId: voiceChannel.id,
+    guildId: interaction.guildId,
+    adapterCreator: interaction.guild.voiceAdapterCreator,
+    selfDeaf: true
+  });
+  await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
+  const player = createAudioPlayer({
+    behaviors: { noSubscriber: NoSubscriberBehavior.Pause }
+  });
+  connection.subscribe(player);
+
+  const manager = new AutomixManager({
+    player,
+    settings: {
+      crossfadeSeconds: config.crossfadeSeconds,
+      maxTempoShift: config.maxTempoShift
+    },
+    onStatus: status => {
+      if (status.type === "error") console.error("Automix:", status.error);
+      if (status.type === "mix") console.log(`Transition: ${status.current.title} → ${status.next.title}`);
+    },
+    onIdle: () => console.log(`Queue finished in guild ${interaction.guildId}`)
+  });
+
+  const session = { connection, player, manager, backend: "ffmpeg", voiceChannelId: voiceChannel.id };
+  sessions.set(interaction.guildId, session);
+  connection.on(VoiceConnectionStatus.Disconnected, async () => {
+    try {
+      await Promise.race([
+        entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
+        entersState(connection, VoiceConnectionStatus.Connecting, 5_000)
+      ]);
+    } catch {
+      manager.stop();
+      connection.destroy();
+      sessions.delete(interaction.guildId);
+    }
+  });
+  return session;
+}
 
 client.on(Events.InteractionCreate, async interaction => {
   if (!interaction.isChatInputCommand() || !interaction.inGuild()) return;
@@ -23,68 +112,34 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!channel) return reply("Join a voice channel first.");
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-      const track = await resolveTrackQuery(interaction.options.getString("query", true), config);
       let session = sessionFor(interaction.guildId);
-      if (!session) {
-        const connection = joinVoiceChannel({
-          channelId: channel.id,
-          guildId: interaction.guildId,
-          adapterCreator: interaction.guild.voiceAdapterCreator,
-          selfDeaf: true
-        });
-        await entersState(connection, VoiceConnectionStatus.Ready, 20_000);
-
-        const player = createAudioPlayer({
-          behaviors: { noSubscriber: NoSubscriberBehavior.Pause }
-        });
-        connection.subscribe(player);
-
-        const manager = new AutomixManager({
-          player,
-          settings: {
-            crossfadeSeconds: config.crossfadeSeconds,
-            maxTempoShift: config.maxTempoShift
-          },
-          onStatus: status => {
-            if (status.type === "error") console.error("Automix:", status.error);
-            if (status.type === "mix") console.log(`Transition: ${status.current.title} → ${status.next.title}`);
-          },
-          onIdle: () => console.log(`Queue finished in guild ${interaction.guildId}`)
-        });
-
-        session = { connection, player, manager };
-        sessions.set(interaction.guildId, session);
-
-        connection.on(VoiceConnectionStatus.Disconnected, async () => {
-          try {
-            await Promise.race([
-              entersState(connection, VoiceConnectionStatus.Signalling, 5_000),
-              entersState(connection, VoiceConnectionStatus.Connecting, 5_000)
-            ]);
-          } catch {
-            manager.stop();
-            connection.destroy();
-            sessions.delete(interaction.guildId);
-          }
-        });
-      } else if (session.connection.joinConfig.channelId !== channel.id) {
+      if (session && session.voiceChannelId !== channel.id) {
         return interaction.editReply("I'm already playing in another voice channel in this server.");
       }
+      if (!session) session = await createSession(interaction, channel);
+
+      const input = interaction.options.getString("query", true);
+      const track = session.backend === "lavalink"
+        ? await resolveLavalinkTrack(lavalink, input, interaction.user, config.lavalinkSearchPrefix)
+        : await resolveTrackQuery(input, config);
 
       await session.manager.enqueue(track);
-      const attribution = track.attribution?.url
-        ? `\nSource: [${track.provider}] · Creator: **${track.attribution.creator}** · <${track.attribution.url}>`
-        : `\nSource: **${track.provider}**`;
-      return interaction.editReply(`Added **${track.title}**. Automix will handle the transition automatically.${attribution}`);
+      const source = track.provider ? `\nSource: **${track.provider}**` : "";
+      const note = session.backend === "lavalink"
+        ? "\nPlayback handled by your Lavalink v4 node."
+        : "\nFFmpeg Automix will handle the transition automatically.";
+      return interaction.editReply(`Added **${track.title}** to the queue.${source}${note}`);
     }
 
     const session = sessionFor(interaction.guildId);
 
     if (name === "queue") {
       const items = session?.manager.queue || [];
-      return reply(items.length
-        ? items.map((track, index) => `${index + 1}. ${track.title} (${track.analysis?.bpm || "BPM n/a"})`).join("\n")
-        : "The upcoming queue is empty.");
+      const current = session?.manager.current;
+      const lines = [];
+      if (current) lines.push(`▶ Now playing: ${current.title}`);
+      items.forEach((track, index) => lines.push(`${index + 1}. ${track.title}`));
+      return reply(lines.length ? lines.join("\n") : "The upcoming queue is empty.");
     }
 
     if (name === "automix") {
@@ -92,26 +147,34 @@ client.on(Events.InteractionCreate, async interaction => {
       const enabled = interaction.options.getBoolean("enabled");
       const crossfade = interaction.options.getInteger("crossfade_seconds");
       if (enabled !== null) session.manager.setAutomix(enabled);
-      if (crossfade !== null) session.manager.setCrossfade(crossfade);
-      return reply(`Automix: **${session.manager.enabled ? "ON" : "OFF"}** · Crossfade: **${session.manager.settings.crossfadeSeconds}s**`);
+      if (crossfade !== null) {
+        if (session.backend === "lavalink") {
+          return reply("Crossfade duration is available only with PLAYBACK_BACKEND=ffmpeg. Standard Lavalink playback supports automatic sequential queue progression.");
+        }
+        session.manager.setCrossfade(crossfade);
+      }
+      const detail = session.backend === "lavalink"
+        ? "Lavalink mode uses automatic sequential transitions; overlapping PCM crossfades are not available in standard Lavalink mode."
+        : `Crossfade: ${session.manager.settings.crossfadeSeconds}s.`;
+      return reply(`Automix: **${session.manager.enabled ? "ON" : "OFF"}**. ${detail}`);
     }
 
     if (!session) return reply("Nothing is playing.");
     if (name === "skip") {
-      session.manager.skip();
+      await session.manager.skip();
       return reply("Skipped.");
     }
     if (name === "pause") {
-      session.manager.pause();
+      await session.manager.pause();
       return reply("Paused.");
     }
     if (name === "resume") {
-      session.manager.resume();
+      await session.manager.resume();
       return reply("Resumed.");
     }
     if (name === "stop") {
-      session.manager.stop();
-      session.connection.destroy();
+      await session.manager.stop();
+      if (session.connection) session.connection.destroy();
       sessions.delete(interaction.guildId);
       return reply("Stopped playback and left the voice channel.");
     }
@@ -127,3 +190,15 @@ client.on(Events.InteractionCreate, async interaction => {
 });
 
 client.login(config.token);
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, async () => {
+    for (const session of sessions.values()) {
+      await session.manager.stop().catch(() => {});
+      session.connection?.destroy();
+    }
+    if (lavalink) await lavalink.destroy().catch(() => {});
+    client.destroy();
+    process.exit(0);
+  });
+}
