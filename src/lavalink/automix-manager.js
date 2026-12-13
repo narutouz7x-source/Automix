@@ -13,6 +13,7 @@ class LavalinkAutomixManager {
     this.busy = false;
     this.destroyed = false;
     this.manualHold = false;
+    this.skipPending = false;
   }
 
   async connect() {
@@ -57,10 +58,14 @@ class LavalinkAutomixManager {
     }
   }
 
-  async handleTrackEnd(reason) {
-    if (this.destroyed) return;
+  async handleTrackEnd(reason, endedTrack) {
+    if (this.destroyed || !this.current) return;
+    const activeEncoded = this.current.lavalinkTrack?.encoded;
+    if (endedTrack?.encoded && activeEncoded && endedTrack.encoded !== activeEncoded) return;
+    const wasManualSkip = this.skipPending;
+    this.skipPending = false;
     this.current = null;
-    if (reason === "finished" && !this.enabled) {
+    if (reason === "finished" && !this.enabled && !wasManualSkip) {
       this.manualHold = true;
       this.onStatus({ type: "paused-queue" });
       return;
@@ -71,11 +76,15 @@ class LavalinkAutomixManager {
   async skip() {
     this.manualHold = false;
     if (!this.player || !this.current) return this.playNext(true);
+    this.skipPending = true;
     await this.player.stop();
     // Lavalink emits TrackEndEvent for a stopped track. The event handler
     // advances the queue; this fallback covers clients/nodes that omit it.
     setTimeout(() => {
-      if (!this.current && !this.busy && !this.destroyed) void this.playNext(true);
+      if (!this.current && !this.busy && !this.destroyed) {
+        this.skipPending = false;
+        void this.playNext(true);
+      }
     }, 500);
   }
 
