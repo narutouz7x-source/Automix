@@ -1,22 +1,13 @@
-const path = require("node:path");
 const { Client, GatewayIntentBits, Events, MessageFlags } = require("discord.js");
 const { joinVoiceChannel, createAudioPlayer, NoSubscriberBehavior, VoiceConnectionStatus, entersState } = require("@discordjs/voice");
 const config = require("./config");
 const { AutomixManager } = require("./automix/automix-manager");
-const { validateSource } = require("./automix/audio-utils");
+const { resolveTrackQuery } = require("./automix/source-manager");
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 const sessions = new Map();
 
 function sessionFor(guildId) { return sessions.get(guildId); }
-
-function resolveTrack(query) {
-  const source = validateSource(query, config.musicLibrary);
-  const title = source.startsWith("https://")
-    ? new URL(source).pathname.split("/").pop() || "Direct audio stream"
-    : path.basename(source);
-  return { source, title };
-}
 
 client.once(Events.ClientReady, ready => console.log(`Automix online as ${ready.user.tag}`));
 
@@ -32,6 +23,7 @@ client.on(Events.InteractionCreate, async interaction => {
       if (!channel) return reply("Join a voice channel first.");
       await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
+      const track = await resolveTrackQuery(interaction.options.getString("query", true), config);
       let session = sessionFor(interaction.guildId);
       if (!session) {
         const connection = joinVoiceChannel({
@@ -55,9 +47,7 @@ client.on(Events.InteractionCreate, async interaction => {
           },
           onStatus: status => {
             if (status.type === "error") console.error("Automix:", status.error);
-            if (status.type === "mix") {
-              console.log(`Transition: ${status.current.title} → ${status.next.title}`);
-            }
+            if (status.type === "mix") console.log(`Transition: ${status.current.title} → ${status.next.title}`);
           },
           onIdle: () => console.log(`Queue finished in guild ${interaction.guildId}`)
         });
@@ -81,9 +71,11 @@ client.on(Events.InteractionCreate, async interaction => {
         return interaction.editReply("I'm already playing in another voice channel in this server.");
       }
 
-      const track = resolveTrack(interaction.options.getString("query", true));
       await session.manager.enqueue(track);
-      return interaction.editReply(`Added **${track.title}**. Automix will handle the transition automatically.`);
+      const attribution = track.attribution?.url
+        ? `\nSource: [${track.provider}] · Creator: **${track.attribution.creator}** · <${track.attribution.url}>`
+        : `\nSource: **${track.provider}**`;
+      return interaction.editReply(`Added **${track.title}**. Automix will handle the transition automatically.${attribution}`);
     }
 
     const session = sessionFor(interaction.guildId);
