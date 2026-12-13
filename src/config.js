@@ -15,6 +15,8 @@ module.exports = {
   clientId: required("CLIENT_ID"),
   guildId: process.env.GUILD_ID || null,
   musicLibrary: path.resolve(process.env.MUSIC_LIBRARY || "./music"),
+  soundcloudClientId: process.env.SOUNDCLOUD_CLIENT_ID || null,
+  soundcloudClientSecret: process.env.SOUNDCLOUD_CLIENT_SECRET || null,
   crossfadeSeconds: Number.isFinite(crossfade) ? Math.min(12, Math.max(2, crossfade)) : 8,
   maxTempoShift: Number.isFinite(maxTempoShift) ? Math.min(10, Math.max(0, maxTempoShift)) : 6
 };
