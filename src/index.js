@@ -25,18 +25,18 @@ if (lavalink) {
     lavalinkReady = true;
     resolveLavalinkReady();
   });
-  lavalink.on("trackEnd", (player, track, payload) => {
+  lavalink.on("trackEnd", (player, track, reason) => {
     const session = sessionFor(player.guildId);
-    if (session) void session.manager.handleTrackEnd(payload?.reason || "finished", track);
+    if (session) void session.manager.handleTrackEnd(reason || "finished", track);
   });
   const handleTrackFailure = (player, track, payload) => {
-    console.error("Lavalink track exception:", payload?.exception?.message || payload?.message || "Unknown error");
+    console.error("Lavalink track error:", payload?.message || payload?.exception?.message || "Unknown error");
     const session = sessionFor(player.guildId);
     if (session) void session.manager.handleTrackEnd("exception", track);
   };
   lavalink.on("trackError", handleTrackFailure);
-  lavalink.on("trackStuck", (player, track, payload) => {
-    console.warn("Lavalink track stuck:", payload);
+  lavalink.on("trackStuck", (player, track, thresholdMs) => {
+    console.warn("Lavalink track stuck after threshold:", thresholdMs);
     const session = sessionFor(player.guildId);
     if (session) void session.manager.handleTrackEnd("stuck", track);
   });
@@ -134,7 +134,7 @@ client.on(Events.InteractionCreate, async interaction => {
 
       const input = interaction.options.getString("query", true);
       const track = session.backend === "lavalink"
-        ? await resolveLavalinkTrack(lavalink, input, interaction.user, config.lavalinkSearchPrefix)
+        ? await resolveLavalinkTrack(session.manager.player, input, interaction.user, config.lavalinkSearchPrefix)
         : await resolveTrackQuery(input, config);
 
       await session.manager.enqueue(track);
