@@ -12,6 +12,7 @@ class LavalinkAutomixManager {
     this.enabled = true;
     this.busy = false;
     this.destroyed = false;
+    this.manualHold = false;
   }
 
   async connect() {
@@ -29,7 +30,7 @@ class LavalinkAutomixManager {
   async enqueue(track) {
     if (this.destroyed) throw new Error("This music session has ended.");
     this.queue.push(track);
-    if (!this.current && !this.busy) await this.playNext();
+    if (!this.current && !this.busy && !this.manualHold) await this.playNext();
     return track;
   }
 
@@ -60,6 +61,7 @@ class LavalinkAutomixManager {
     if (this.destroyed) return;
     this.current = null;
     if (reason === "finished" && !this.enabled) {
+      this.manualHold = true;
       this.onStatus({ type: "paused-queue" });
       return;
     }
@@ -67,6 +69,7 @@ class LavalinkAutomixManager {
   }
 
   async skip() {
+    this.manualHold = false;
     if (!this.player || !this.current) return this.playNext(true);
     await this.player.stop();
     // Lavalink emits TrackEndEvent for a stopped track. The event handler
@@ -86,6 +89,10 @@ class LavalinkAutomixManager {
 
   setAutomix(enabled) {
     this.enabled = Boolean(enabled);
+    if (this.enabled && this.manualHold) {
+      this.manualHold = false;
+      void this.playNext(true);
+    }
   }
 
   async stop() {
