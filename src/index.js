@@ -26,7 +26,7 @@ if (lavalink) {
     console.error("Lavalink track exception:", payload?.exception?.message || payload?.message || "Unknown error");
     const session = sessionFor(player.guildId);
     if (session) void session.manager.handleTrackEnd("exception");
-  });
+  };
   lavalink.on("trackError", handleTrackFailure);
   lavalink.on("trackException", handleTrackFailure);
   lavalink.on("trackStuck", (player, track, payload) => {
