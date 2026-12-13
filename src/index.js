@@ -12,12 +12,19 @@ const sessions = new Map();
 const lavalink = config.playbackBackend === "lavalink"
   ? createLavalinkManager(client, config)
   : null;
+let lavalinkReady = false;
+let resolveLavalinkReady;
+const lavalinkReadyPromise = new Promise(resolve => { resolveLavalinkReady = resolve; });
 
 function sessionFor(guildId) {
   return sessions.get(guildId);
 }
 
 if (lavalink) {
+  lavalink.nodeManager.on("connect", () => {
+    lavalinkReady = true;
+    resolveLavalinkReady();
+  });
   lavalink.on("trackEnd", (player, track, payload) => {
     const session = sessionFor(player.guildId);
     if (session) void session.manager.handleTrackEnd(payload?.reason || "finished");
@@ -43,6 +50,12 @@ client.once(Events.ClientReady, ready => {
 
 async function createSession(interaction, voiceChannel) {
   if (config.playbackBackend === "lavalink") {
+    if (!lavalinkReady) {
+      await Promise.race([
+        lavalinkReadyPromise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Lavalink node did not connect within 20 seconds. Check host, port, password, TLS, and server status.")), 20_000))
+      ]);
+    }
     const manager = new LavalinkAutomixManager({
       lavalink,
       guildId: interaction.guildId,
