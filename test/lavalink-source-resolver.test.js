@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildSearchQuery, resolveLavalinkTrack } = require("../src/lavalink/source-resolver");
+const { buildSearchQuery, parseSearchInput, resolveLavalinkTrack } = require("../src/lavalink/source-resolver");
 
 test("keeps HTTPS track URLs unchanged", () => {
   const url = "https://soundcloud.com/artist/track";
@@ -8,17 +8,20 @@ test("keeps HTTPS track URLs unchanged", () => {
 });
 
 test("keeps explicit plugin search prefixes unchanged", () => {
-  assert.equal(buildSearchQuery("scsearch:ambient mix", "ytmsearch:"), "scsearch:ambient mix");
+  assert.deepEqual(parseSearchInput("scsearch:ambient mix", "ytmsearch:"), {
+    query: "ambient mix",
+    source: "scsearch"
+  });
 });
 
 test("adds the configured default search prefix to plain text", () => {
   assert.equal(buildSearchQuery("ambient mix", "ytmsearch:"), "ytmsearch:ambient mix");
 });
 
-test("maps Lavalink search results into the bot track shape", async () => {
-  const fakeLavalink = {
+test("maps Lavalink player search results into the bot track shape", async () => {
+  const fakePlayer = {
     search: async query => {
-      assert.equal(query, "ytmsearch:sample track");
+      assert.deepEqual(query, { query: "sample track", source: "ytmsearch" });
       return {
         tracks: [{
           encoded: "encoded-track",
@@ -28,7 +31,7 @@ test("maps Lavalink search results into the bot track shape", async () => {
     }
   };
 
-  const result = await resolveLavalinkTrack(fakeLavalink, "sample track", { id: "user" }, "ytmsearch:");
+  const result = await resolveLavalinkTrack(fakePlayer, "sample track", { id: "user" }, "ytmsearch:");
   assert.equal(result.title, "Sample Track");
   assert.equal(result.provider, "youtube");
   assert.equal(result.attribution, "Artist");
