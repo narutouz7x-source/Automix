@@ -26,7 +26,11 @@ function createLavalinkManager(discordClient, config) {
     }
   });
 
-  discordClient.on("raw", packet => manager.sendRawData(packet));
+  discordClient.on("raw", packet => {
+    void manager.sendRawData(packet).catch(error => {
+      console.error("Lavalink voice-state forwarding error:", error.message);
+    });
+  });
   manager.nodeManager.on("connect", node => {
     console.log(`Lavalink node connected: ${node.id}`);
   });
