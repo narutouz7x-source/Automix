@@ -211,7 +211,6 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
       await session.manager.stop().catch(() => {});
       session.connection?.destroy();
     }
-    if (lavalink) await lavalink.destroy().catch(() => {});
     client.destroy();
     process.exit(0);
   });
