@@ -21,7 +21,8 @@ function createLavalinkManager(discordClient, config) {
       username: "Automix"
     },
     playerOptions: {
-      defaultSearchPlatform: config.lavalinkSearchPrefix.replace(/:$/, "")
+      defaultSearchPlatform: config.lavalinkSearchPrefix.replace(/:$/, ""),
+      allowCustomSources: true
     }
   });
 
