@@ -1,8 +1,8 @@
 const { SlashCommandBuilder } = require("discord.js");
 
 module.exports = [
-  new SlashCommandBuilder().setName("play").setDescription("Play a local track or direct audio URL")
-    .addStringOption(o => o.setName("query").setDescription("Library filename or HTTPS direct audio URL").setRequired(true)),
+  new SlashCommandBuilder().setName("play").setDescription("Play from your library, a direct URL, or SoundCloud")
+    .addStringOption(o => o.setName("query").setDescription("Filename, HTTPS audio URL, SoundCloud URL, or SoundCloud search").setRequired(true)),
   new SlashCommandBuilder().setName("queue").setDescription("Show the upcoming queue"),
   new SlashCommandBuilder().setName("skip").setDescription("Skip the current track or mix"),
   new SlashCommandBuilder().setName("pause").setDescription("Pause playback"),
